@@ -3,6 +3,7 @@ services:
   - type: web
     name: farmcart-server
     runtime: node
+    region: ohio # next to the Neon database
     plan: free
     # --include=dev: TypeScript and Prisma are needed to build
     buildCommand: npm install --include=dev && npm run build
