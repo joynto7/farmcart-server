@@ -4,3 +4,6 @@ dist
 src/generated
 .DS_Store
 *.log
+
+# Photos uploaded by farmers
+uploads/

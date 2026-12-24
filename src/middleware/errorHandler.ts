@@ -19,6 +19,12 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
     return;
   }
 
+  // A photo over the size limit
+  if (error instanceof Error && "type" in error && error.type === "entity.too.large") {
+    res.status(413).json({ message: "That file is too large" });
+    return;
+  }
+
   // Broken JSON in the request body
   if (error instanceof SyntaxError && "body" in error) {
     res.status(400).json({ message: "The request body is not valid JSON" });

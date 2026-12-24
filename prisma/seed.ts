@@ -47,6 +47,15 @@ const farmers = [
   await saveUser("Green Valley Farm", "farmer2@farmcart.test", "FARMER"),
 ];
 
+// Sample farm locations. A location the farmer already chose is kept.
+const places = [
+  { area: "Savar, Dhaka", latitude: 23.8583, longitude: 90.2667 },
+  { area: "Keraniganj, Dhaka", latitude: 23.6985, longitude: 90.3468 },
+];
+for (const [index, farmer] of farmers.entries()) {
+  await prisma.user.updateMany({ where: { id: farmer.id, latitude: null }, data: places[index]! });
+}
+
 for (const [index, product] of products.entries()) {
   const farmerId = farmers[index % farmers.length]!.id;
   const existing = await prisma.product.findFirst({ where: { name: product.name, farmerId } });

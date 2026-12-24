@@ -4,7 +4,12 @@ import type { Prisma } from "../generated/prisma/client.js";
 import { requireRole, verifyToken } from "../middleware/auth.js";
 import { AppError } from "../utils/AppError.js";
 import { getId, pageSchema } from "../validation/common.js";
-import { createProductSchema, productListSchema, updateProductSchema } from "../validation/product.js";
+import {
+  createProductSchema,
+  expectedSchema,
+  productListSchema,
+  updateProductSchema,
+} from "../validation/product.js";
 
 export const productRouter = Router();
 
@@ -31,7 +36,9 @@ productRouter.get("/", async (req, res) => {
 
   const where: Prisma.ProductWhereInput = {
     ...visibleProduct,
-    category: query.category,
+    category: query.category && { in: query.category },
+    farmerId: query.farmerId && { in: query.farmerId },
+    stock: query.stock && (query.stock === "in" ? { gt: 0 } : 0),
     price: { gte: query.minPrice, lte: query.maxPrice },
   };
   if (query.search) {
@@ -102,8 +109,13 @@ async function findOwnProduct(productId: string, farmerId: string) {
 
 productRouter.patch("/:id", verifyToken, requireRole("FARMER"), async (req, res) => {
   const data = updateProductSchema.parse(req.body);
+  const { expected } = expectedSchema.parse(req.body);
   const { id } = await findOwnProduct(getId(req.params), req.user.id);
-  const product = await prisma.product.update({ where: { id }, data });
+  // One statement, so a sale that lands now cannot be written over.
+  const product = expected
+    ? (await prisma.product.updateManyAndReturn({ where: { id, ...expected }, data }))[0]
+    : await prisma.product.update({ where: { id }, data });
+  if (!product) throw new AppError(409, "This product has changed. Check it and try again");
 
   res.json({ product });
 });
