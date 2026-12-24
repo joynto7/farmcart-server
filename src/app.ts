@@ -1,0 +1,33 @@
+import cookieParser from "cookie-parser";
+import cors from "cors";
+import express from "express";
+import { env } from "./config/env.js";
+import { errorHandler, notFound } from "./middleware/errorHandler.js";
+import { authRouter } from "./routes/auth.routes.js";
+import { orderRouter } from "./routes/order.routes.js";
+import { paymentRouter } from "./routes/payment.routes.js";
+import { productRouter } from "./routes/product.routes.js";
+import { statsRouter } from "./routes/stats.routes.js";
+import { userRouter } from "./routes/user.routes.js";
+
+export const app = express();
+
+app.use(cors({ origin: env.CLIENT_URL, credentials: true }));
+app.use(express.json()); // our own client sends JSON
+app.use(express.urlencoded({ extended: false })); // SSLCommerz sends form data
+app.use(cookieParser());
+
+app.get("/", (_req, res) => {
+  res.json({ message: "FarmCart API is running" });
+});
+
+app.use("/api/auth", authRouter);
+app.use("/api/products", productRouter);
+app.use("/api/orders", orderRouter);
+app.use("/api/payments", paymentRouter);
+app.use("/api/users", userRouter);
+app.use("/api/stats", statsRouter);
+
+// These two must be last.
+app.use(notFound);
+app.use(errorHandler);
