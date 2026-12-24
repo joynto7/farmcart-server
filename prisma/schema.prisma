@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  FARMER
+  ADMIN
+}
+
+enum Category {
+  FRUITS
+  VEGETABLES
+  GRAINS
+  DAIRY_EGGS
+  HONEY_SPICES
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  APPROVED
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  CANCELLED
+  REFUND_DUE
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String? // empty for Google accounts
+  googleId     String?  @unique
+  role         Role     @default(CUSTOMER)
+  isBlocked    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  products       Product[]
+  customerOrders Order[]   @relation("CustomerOrders")
+  farmerOrders   Order[]   @relation("FarmerOrders")
+}
+
+model Product {
+  id          String    @id @default(uuid())
+  name        String
+  description String
+  category    Category
+  packSize    String // for example "1 kg" or "12 pcs"
+  price       Int // whole taka for one pack
+  stock       Int // packs left
+  imageUrl    String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime? // set instead of removing the row, so old orders still work
+
+  farmerId String
+  farmer   User        @relation(fields: [farmerId], references: [id])
+  items    OrderItem[]
+
+  @@index([farmerId])
+  @@index([category])
+}
+
+model Order {
+  id          String      @id @default(uuid())
+  status      OrderStatus @default(PENDING)
+  totalAmount Int
+  phone       String
+  address     String
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  deletedAt   DateTime? // customer removed it from their history
+
+  customerId String
+  customer   User        @relation("CustomerOrders", fields: [customerId], references: [id])
+  farmerId   String
+  farmer     User        @relation("FarmerOrders", fields: [farmerId], references: [id])
+  items      OrderItem[]
+  payments   Payment[]
+
+  @@index([customerId])
+  @@index([farmerId])
+}
+
+// Name, pack size and price are copied here so that a later
+// product edit never changes an old order.
+model OrderItem {
+  id       String @id @default(uuid())
+  name     String
+  packSize String
+  price    Int
+  quantity Int
+
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id])
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+// One row for each payment attempt. An order can have several.
+model Payment {
+  id            String        @id @default(uuid())
+  transactionId String        @unique
+  amount        Int
+  status        PaymentStatus @default(PENDING)
+  method        String?
+  paidAt        DateTime?
+  createdAt     DateTime      @default(now())
+
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+}
