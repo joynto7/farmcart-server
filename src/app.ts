@@ -4,6 +4,7 @@ import express from "express";
 import { env } from "./config/env.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
 import { securityHeaders } from "./middleware/securityHeaders.js";
+import { aiRouter } from "./routes/ai.routes.js";
 import { authRouter } from "./routes/auth.routes.js";
 import { farmerRouter } from "./routes/farmer.routes.js";
 import { orderRouter } from "./routes/order.routes.js";
@@ -26,6 +27,7 @@ app.get("/", (_req, res) => {
   res.json({ message: "FarmCart API is running" });
 });
 
+app.use("/api/ai", aiRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/products", productRouter);
 app.use("/api/farmers", farmerRouter);
