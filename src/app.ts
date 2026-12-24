@@ -3,6 +3,7 @@ import cors from "cors";
 import express from "express";
 import { env } from "./config/env.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
+import { securityHeaders } from "./middleware/securityHeaders.js";
 import { authRouter } from "./routes/auth.routes.js";
 import { orderRouter } from "./routes/order.routes.js";
 import { paymentRouter } from "./routes/payment.routes.js";
@@ -12,6 +13,8 @@ import { userRouter } from "./routes/user.routes.js";
 
 export const app = express();
 
+app.disable("x-powered-by"); // do not tell visitors which framework this is
+app.use(securityHeaders);
 app.use(cors({ origin: env.CLIENT_URL, credentials: true }));
 app.use(express.json()); // our own client sends JSON
 app.use(express.urlencoded({ extended: false })); // SSLCommerz sends form data
