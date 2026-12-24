@@ -2,6 +2,7 @@ import { Router } from "express";
 import { prisma } from "../config/prisma.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import { requireRole, verifyToken } from "../middleware/auth.js";
+import { salesSummary } from "../services/farmerData.js";
 
 export const statsRouter = Router();
 
@@ -33,13 +34,13 @@ statsRouter.get("/customer", requireRole("CUSTOMER"), async (req, res) => {
 
 statsRouter.get("/farmer", requireRole("FARMER"), async (req, res) => {
   const farmerId = req.user.id;
-  const [ordersByStatus, totalEarned, products, lowStock] = await Promise.all([
+  const [ordersByStatus, sales, products, lowStock] = await Promise.all([
     // Same rule as the farmer's order list: only orders that were paid.
     countOrdersByStatus({
       farmerId,
       payments: { some: { status: { in: ["PAID", "REFUND_DUE"] } } },
     }),
-    sumPaid({ farmerId }),
+    salesSummary(farmerId),
     prisma.product.count({ where: { farmerId, deletedAt: null } }),
     prisma.product.findMany({
       where: { farmerId, deletedAt: null, stock: { lte: 5 } },
@@ -48,7 +49,7 @@ statsRouter.get("/farmer", requireRole("FARMER"), async (req, res) => {
       take: 5,
     }),
   ]);
-  res.json({ ordersByStatus, totalEarned, products, lowStock });
+  res.json({ ordersByStatus, totalEarned: sales.total, soldThisWeek: sales.week, products, lowStock });
 });
 
 statsRouter.get("/admin", requireRole("ADMIN"), async (_req, res) => {
