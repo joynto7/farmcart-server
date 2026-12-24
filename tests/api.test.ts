@@ -3,13 +3,15 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { after, before, test } from "node:test";
+import { after, before, mock, test } from "node:test";
+import bcrypt from "bcrypt";
 
 const testDatabase = process.env.TEST_DATABASE_URL;
 if (!testDatabase) throw new Error("Set TEST_DATABASE_URL to an empty test database");
 
 const GATEWAY_PORT = 4999;
 process.env.DATABASE_URL = testDatabase;
+process.env.GEMINI_API_KEY = "";
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "test-secret-test-secret-test-secret";
 process.env.CLIENT_URL = "http://client.test";
@@ -59,7 +61,7 @@ async function call(who: string, method: string, path: string, body?: unknown) {
 
 async function register(who: string, role: string) {
   const reply = await call("", "POST", "/api/auth/register", {
-    name: who, email: `${who}@example.com`, password: "password123", role,
+    name: who, email: `${who}@example.com`, password: "mango-tree-7", role,
   });
   cookies[who] = reply.cookie!.split(";")[0]!;
   ids[who] = reply.data.user.id;
@@ -131,20 +133,94 @@ test("register sets an httpOnly cookie and never returns the hash", async () => 
 });
 test("nobody can register as admin", async () => {
   const reply = await call("", "POST", "/api/auth/register", {
-    name: "Bad", email: "bad@example.com", password: "password123", role: "ADMIN",
+    name: "Bad", email: "bad@example.com", password: "mango-tree-7", role: "ADMIN",
   });
   assert.equal(reply.status, 400);
 });
 test("the same email cannot register twice", async () => {
   const reply = await call("", "POST", "/api/auth/register", {
-    name: "Again", email: "CUSTOMER@example.com", password: "password123",
+    name: "Again", email: "CUSTOMER@example.com", password: "mango-tree-7",
   });
   assert.equal(reply.status, 409);
 });
+test("a password that is easy to guess is refused", async () => {
+  const signUp = (password: string) =>
+    call("", "POST", "/api/auth/register", { name: "Easy", email: "easy@example.com", password });
+  for (const easy of ["12345678", "password", "Password123", "qwerty123", "iloveyou!", "farmcart2026", "aaaaaaaa", "01712345678"]) {
+    const reply = await signUp(easy);
+    assert.equal(reply.status, 400, `${easy} was accepted`);
+    assert.match(reply.data.message, /easy to guess/);
+  }
+  // A common word is fine when it is only a part of the password.
+  assert.equal((await signUp("my password is long")).status, 201);
+
+  const change = await call("customer", "PATCH", "/api/auth/password", { currentPassword: "mango-tree-7", newPassword: "password123" });
+  assert.equal(change.status, 400);
+  assert.match(change.data.message, /easy to guess/);
+});
+test("people who already have an easy password can still log in", async () => {
+  const passwordHash = await bcrypt.hash("password123", 4);
+  await prisma.user.create({ data: { name: "Old", email: "old@example.com", passwordHash } });
+  assert.equal((await call("", "POST", "/api/auth/login", { email: "old@example.com", password: "password123" })).status, 200);
+});
+test("every reply has the security headers and does not name Express", async () => {
+  for (const path of ["/", "/api/products", "/api/unknown", "/api/uploads/unknown.jpg"]) {
+    const { headers } = await fetch(baseUrl + path);
+    assert.equal(headers.get("x-powered-by"), null, path);
+    assert.equal(headers.get("x-content-type-options"), "nosniff", path);
+    assert.equal(headers.get("x-frame-options"), "DENY", path);
+    assert.equal(headers.get("referrer-policy"), "strict-origin-when-cross-origin", path);
+    assert.match(headers.get("content-security-policy") ?? "", /default-src 'none'/, path);
+  }
+});
 test("login works, and a wrong password does not", async () => {
-  const body = { email: "customer@example.com", password: "password123" };
+  const body = { email: "customer@example.com", password: "mango-tree-7" };
   assert.equal((await call("", "POST", "/api/auth/login", body)).status, 200);
   assert.equal((await call("", "POST", "/api/auth/login", { ...body, password: "wrong" })).status, 401);
+});
+test("after 5 wrong passwords even the right one has to wait 15 minutes", async () => {
+  await register("guessed", "CUSTOMER");
+  const login = (password: string, email = "guessed@example.com") =>
+    call("", "POST", "/api/auth/login", { email, password });
+
+  for (let n = 0; n < 5; n++) assert.equal((await login("wrong")).status, 401);
+  const refused = await login("mango-tree-7");
+  assert.equal(refused.status, 429);
+  assert.match(refused.data.message, /Try again in 15 minutes/);
+  // Capital letters are the same account, and other accounts are not affected.
+  assert.equal((await login("mango-tree-7", "GUESSED@example.com")).status, 429);
+  assert.equal((await login("mango-tree-7", "customer@example.com")).status, 200);
+
+  mock.timers.enable({ apis: ["Date"], now: Date.now() + 15 * 60 * 1000 });
+  try {
+    assert.equal((await login("mango-tree-7")).status, 200);
+  } finally {
+    mock.timers.reset();
+  }
+});
+test("many wrong passwords at the same moment do not get past the limit", async () => {
+  await register("rushed", "CUSTOMER");
+  const replies = await Promise.all(Array.from({ length: 12 }, () =>
+    call("", "POST", "/api/auth/login", { email: "rushed@example.com", password: "wrong" })));
+  assert.equal(replies.filter((reply) => reply.status === 401).length, 5);
+  assert.equal(replies.filter((reply) => reply.status === 429).length, 7);
+});
+test("the limit does not tell which emails have an account", async () => {
+  const login = () => call("", "POST", "/api/auth/login", { email: "nobody@example.com", password: "wrong" });
+  for (let n = 0; n < 5; n++) assert.equal((await login()).status, 401);
+  assert.equal((await login()).status, 429);
+});
+test("a right password starts the count again", async () => {
+  await register("forgetful", "CUSTOMER");
+  const login = (password: string) => call("", "POST", "/api/auth/login", { email: "forgetful@example.com", password });
+  for (let round = 0; round < 2; round++) {
+    for (let n = 0; n < 4; n++) assert.equal((await login("wrong")).status, 401);
+    assert.equal((await login("mango-tree-7")).status, 200);
+  }
+});
+test("an email that is too long is refused", async () => {
+  const email = `${"a".repeat(260)}@example.com`;
+  assert.equal((await call("", "POST", "/api/auth/login", { email, password: "wrong" })).status, 400);
 });
 test("a fake Google credential is refused", async () => {
   assert.equal((await call("", "POST", "/api/auth/google", { credential: "a.b.c" })).status, 401);
@@ -192,6 +268,18 @@ test("search, filter, sort and pagination work together", async () => {
   assert.equal((await call("", "GET", `${path}&page=2`)).data.products[0].price, 300);
   assert.equal((await call("", "GET", "/api/products?search=zebra&minPrice=150&maxPrice=250")).data.total, 1);
   assert.equal((await call("", "GET", "/api/products?sort=wrong")).status, 400);
+  // Several categories, one farmer, and the stock filter.
+  const count = async (query: string) =>
+    (await call("", "GET", `/api/products?search=zebra&${query}`)).data.total;
+  assert.equal(await count("category=GRAINS,FRUITS"), 4);
+  const farmerId = (await call("", "GET", path)).data.products[0].farmerId;
+  assert.equal(await count(`farmerId=${farmerId}`), 4);
+  assert.equal(await count("farmerId=00000000-0000-4000-8000-000000000000"), 0);
+  await prisma.product.updateMany({ where: { name: "Zebra Fruit" }, data: { stock: 0 } });
+  assert.equal(await count("stock=in"), 3);
+  assert.equal(await count("stock=out"), 1);
+  assert.equal((await call("", "GET", "/api/products?category=GRAINS,CARS")).status, 400);
+  assert.equal((await call("", "GET", "/api/products?farmerId=abc")).status, 400);
 });
 test("a bad id gives 400 and an unknown route gives 404", async () => {
   assert.equal((await call("", "GET", "/api/products/abc")).status, 400);
@@ -328,4 +416,104 @@ test("each role gets its own stats, and admin sees payments", async () => {
   assert.equal(admin.usersByRole.ADMIN, 1);
   assert.ok(admin.refundsDue >= 3);
   assert.ok((await call("admin", "GET", "/api/payments?status=REFUND_DUE")).data.total >= 3);
+});
+
+test("a save made from an old number is refused", async () => {
+  const { id } = await makeProduct("farmer", { price: 100, stock: 4 });
+  await prisma.product.update({ where: { id }, data: { stock: 3 } });
+  const old = await call("farmer", "PATCH", `/api/products/${id}`, { stock: 14, expected: { stock: 4 } });
+  assert.equal(old.status, 409);
+  assert.equal((await prisma.product.findUniqueOrThrow({ where: { id } })).stock, 3);
+  const fresh = await call("farmer", "PATCH", `/api/products/${id}`, { stock: 14, expected: { stock: 3 } });
+  assert.equal(fresh.status, 200);
+  assert.equal(fresh.data.product.stock, 14);
+});
+
+test("farmer stats count the last 7 days", async () => {
+  await register("seller", "FARMER");
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+  const paid = [
+    [100, "PAID", 0],
+    [200, "PAID", 10],
+    [50, "PAID", 400],
+    [400, "REFUND_DUE", 0],
+  ] as const;
+  for (const [amount, status, age] of paid) {
+    await prisma.order.create({
+      data: {
+        customerId: ids.customer!, farmerId: ids.seller!, totalAmount: amount, ...delivery,
+        payments: { create: { transactionId: `sale-${amount}`, amount, status, createdAt: daysAgo(age) } },
+      },
+    });
+  }
+  assert.equal((await call("seller", "GET", "/api/stats/farmer")).data.soldThisWeek, 100);
+  const { salesSummary } = await import("../src/services/farmerData.js");
+  assert.deepEqual(await salesSummary(ids.seller!), { week: 100, month: 300, total: 350 });
+});
+
+test("a user can edit only their own profile and password", async () => {
+  await register("editor", "CUSTOMER");
+  await register("neighbour", "CUSTOMER");
+  const save = (body: object) => call("editor", "PATCH", "/api/auth/profile", body);
+
+  assert.equal((await call("", "GET", "/api/auth/profile")).status, 401);
+  assert.equal((await call("editor", "GET", "/api/auth/profile")).data.profile.hasPassword, true);
+
+  const renamed = await save({ name: "New Name", email: "editor@example.com", role: "ADMIN" });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.data.profile.name, "New Name");
+  assert.equal(renamed.data.profile.role, "CUSTOMER"); // extra fields are ignored
+
+  assert.equal((await save({ name: "New Name", email: "other@example.com" })).status, 400);
+  assert.equal(
+    (await save({ name: "New Name", email: "neighbour@example.com", currentPassword: "mango-tree-7" })).status,
+    409,
+  );
+  assert.equal(
+    (await save({ name: "New Name", email: "other@example.com", currentPassword: "mango-tree-7" })).status,
+    200,
+  );
+
+  const change = (currentPassword: string, newPassword: string) =>
+    call("editor", "PATCH", "/api/auth/password", { currentPassword, newPassword });
+  assert.equal((await change("wrong-password", "river-boat-9")).status, 400);
+  assert.equal((await change("mango-tree-7", "short")).status, 400);
+  assert.equal((await change("mango-tree-7", "river-boat-9")).status, 200);
+
+  const login = (password: string) =>
+    call("", "POST", "/api/auth/login", { email: "other@example.com", password });
+  assert.equal((await login("mango-tree-7")).status, 401);
+  assert.equal((await login("river-boat-9")).status, 200);
+});
+
+test("farm pages hide the exact place and contact details from strangers", async () => {
+  await register("grower", "FARMER");
+  await register("buyer", "CUSTOMER");
+  const farm = () => call("buyer", "GET", `/api/farmers/${ids.grower}`);
+  const place = { latitude: 23.85831, longitude: 90.26672, area: "Savar, Dhaka", address: "Plot 4" };
+
+  assert.equal((await call("buyer", "PUT", "/api/auth/location", place)).status, 403);
+  assert.equal((await call("grower", "PUT", "/api/auth/location", place)).status, 200);
+  const saved = await call("grower", "PATCH", "/api/auth/profile", {
+    name: "grower", email: "grower@example.com", phone: "01712345678", about: "Mangoes",
+  });
+  assert.equal(saved.data.profile.address, "Plot 4"); // a field that was not sent stays
+  assert.equal((await call("grower", "PATCH", "/api/auth/profile", {
+    name: "grower", email: "grower@example.com", photoUrl: "javascript:alert(1)",
+  })).status, 400);
+
+  const listed = (await call("", "GET", "/api/farmers")).data.farmers.find((f: { id: string }) => f.id === ids.grower);
+  assert.deepEqual(listed.location, { latitude: 23.86, longitude: 90.27, exact: false });
+  assert.equal(listed.phone, undefined);
+  assert.equal(listed.address, undefined);
+
+  assert.equal((await farm()).data.farmer.contact, null);
+  const product = await makeProduct("grower");
+  const order = await makeOrder(product.id, 1, "buyer");
+  assert.equal((await farm()).data.farmer.contact, null); // not paid yet
+  await prisma.order.update({ where: { id: order.id }, data: { status: "PAID" } });
+  assert.deepEqual((await farm()).data.farmer.contact, { phone: "01712345678", address: "Plot 4" });
+
+  assert.equal((await call("grower", "DELETE", "/api/auth/location")).status, 200);
+  assert.equal((await farm()).data.farmer.location, null);
 });
