@@ -9,8 +9,8 @@ FarmCart lets a farmer list fixed packs of produce, and lets a customer order an
 
 ## Live links
 
-- Client: _add after deployment_
-- Server: _add after deployment_
+- Client: https://farmcart-client.vercel.app
+- Server: https://farmcart-server.onrender.com (sleeps when idle, so the first answer can take up to a minute)
 - Client repository: https://github.com/joynto7/farmcart-client
 
 ## Roles
@@ -23,7 +23,7 @@ FarmCart lets a farmer list fixed packs of produce, and lets a customer order an
 
 Test logins: `admin@farmcart.test`, `farmer@farmcart.test`, `farmer2@farmcart.test`, `customer@farmcart.test`.
 On your own computer the password is the `SEED_PASSWORD` you choose in `.env`.
-Password on the live site: _add the demo password_
+Password on the live site: sent with the submission.
 
 ## Features
 
