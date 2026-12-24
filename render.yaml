@@ -1,0 +1,21 @@
+# Settings for deploying this API on Render.
+services:
+  - type: web
+    name: farmcart-server
+    runtime: node
+    plan: free
+    # --include=dev: TypeScript and Prisma are needed to build
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - { key: NODE_ENV, value: production }
+      - { key: NODE_VERSION, value: 22 }
+      - { key: SSLCOMMERZ_BASE_URL, value: "https://sandbox.sslcommerz.com" }
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: DATABASE_URL, sync: false }
+      - { key: CLIENT_URL, sync: false }
+      - { key: SERVER_URL, sync: false }
+      - { key: GOOGLE_CLIENT_ID, sync: false }
+      - { key: SSLCOMMERZ_STORE_ID, sync: false }
+      - { key: SSLCOMMERZ_STORE_PASSWORD, sync: false }
