@@ -47,9 +47,23 @@ model User {
   isBlocked    Boolean  @default(false)
   createdAt    DateTime @default(now())
 
+  // Optional profile details
+  phone    String?
+  address  String? // a farm's full address is shown only to its customers
+  photoUrl String?
+  coverUrl String? // farmers only
+  about    String? // farmers only
+
+  // Where a farm is (farmers only)
+  area              String?
+  latitude          Float?
+  longitude         Float?
+  showExactLocation Boolean @default(false)
+
   products       Product[]
   customerOrders Order[]   @relation("CustomerOrders")
   farmerOrders   Order[]   @relation("FarmerOrders")
+  aiUsage      AiUsage[]
 }
 
 model Product {
@@ -126,4 +140,16 @@ model Payment {
   order   Order  @relation(fields: [orderId], references: [id])
 
   @@index([orderId])
+}
+
+// One row for each use of an AI feature, to keep the daily limits.
+model AiUsage {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      String // "ask", "listing" or "upload"
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
 }
