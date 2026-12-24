@@ -14,10 +14,11 @@
     "typecheck": "tsc --noEmit",
     "db:push": "prisma db push",
     "seed": "tsx prisma/seed.ts",
-    "test": "tsx --test tests/api.test.ts",
+    "test": "tsx --test --test-force-exit --test-concurrency=1 tests/api.test.ts tests/ai.test.ts tests/gemini.test.ts",
     "postinstall": "prisma generate"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "bcrypt": "^6.0.0",
